@@ -8,6 +8,7 @@
 //   3. Spin on local_flag[slot] >= next_seq (local memory only, zero PCIe polling traffic!).
 //   4. Read received peer data from LOCAL GDDR6 (539 GB/s!) + local input -> store output.
 
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 #include <level_zero/ze_api.h>
@@ -290,8 +291,17 @@ static bool p2p_open_peer(int64_t dev_idx, int64_t rank, std::vector<int64_t> pe
         int32_t fd32 = (int32_t)peer_fd;
         std::memcpy(h.data, &fd32, sizeof(fd32));
     }
+    // Workaround for intel/compute-runtime#1084 (regression from 673149da78, fixed by 066fe15c67,
+    // not yet in a release): importing with ZE_IPC_MEMORY_FLAG_BIAS_UNCACHED makes xe refuse the
+    // dma-buf VM_BIND on 26.40/26.44 and the first kernel launch fails with
+    // UR_RESULT_ERROR_OUT_OF_RESOURCES. EXL3_P2P_NO_UNCACHED=1 opens the handle without the flag
+    // (safe on 26.05 and 26.44). Remove once a driver release contains 066fe15c67.
+    ze_ipc_memory_flags_t import_flags = ZE_IPC_MEMORY_FLAG_BIAS_UNCACHED;
+    if (const char* e = std::getenv("EXL3_P2P_NO_UNCACHED"); e && e[0] == '1') {
+        import_flags = 0;
+    }
     void* peer_ptr = nullptr;
-    ze_result_t rc = zeMemOpenIpcHandle(l0_ctx, l0_dev, h, ZE_IPC_MEMORY_FLAG_BIAS_UNCACHED, &peer_ptr);
+    ze_result_t rc = zeMemOpenIpcHandle(l0_ctx, l0_dev, h, import_flags, &peer_ptr);
     if (rc != ZE_RESULT_SUCCESS || peer_ptr == nullptr) {
         return false;
     }
