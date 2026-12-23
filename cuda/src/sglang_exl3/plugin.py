@@ -206,15 +206,19 @@ def _install_hot_head(draft) -> None:
     """--speculative-token-map with an EXL3 target: SGLang sliced the target's zero-width lm_head placeholder, so the
     draft has no weights. Build a dense bf16 head for the hot tokens from the target's EXL3 head and serve it
     unquantized. The target keeps verifying with the full quantized head, so outputs are unchanged; only draft
-    acceptance can move."""
+    acceptance can move. When no token map is configured, leave lm_head alone so SGLang's subsequent
+    set_lm_head_from_target() shares the quantized target lm_head module directly."""
     from sglang.srt.layers.quantization.unquant import UnquantizedEmbeddingMethod
     from sglang.srt.runtime_context import get_spec
     from sglang.srt.speculative.spec_utils import load_token_map
     from .sglang_glue.linear import TARGET_LM_HEADS
+    token_map_path = getattr(get_spec(), "speculative_token_map", None)
+    if not token_map_path:
+        return
     if not TARGET_LM_HEADS:
         raise RuntimeError("sglang-exl3: token map requested but no quantized target lm_head was registered")
     target = TARGET_LM_HEADS[-1]
-    hot = load_token_map(get_spec().speculative_token_map).to(target.exl3_svh_0.device)
+    hot = load_token_map(token_map_path).to(target.exl3_svh_0.device)
     w = _hot_head_weight(target, hot)
     lm = draft.lm_head
     lm.quant_method = UnquantizedEmbeddingMethod()
